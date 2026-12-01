@@ -1,14 +1,28 @@
 #!/bin/sh
 set -e
 
-INCUS_VERSION="${INCUS_VERSION:?INCUS_VERSION not set}"
-INCUS_SIGN_KEY="${INCUS_SIGN_KEY:?INCUS_SIGN_KEY not set}"
-APK_ARCH="${APK_ARCH:?APK_ARCH not set}"
-TARGET_DESCRIPTION="${TARGET_DESCRIPTION:?TARGET_DESCRIPTION not set}"
-APK_KEY_NAME="${APK_KEY_NAME:?APK_KEY_NAME not set}"
 OUT_DIR="${OUT_DIR:-/output}"
 PKG_DIR="${PKG_DIR:-${OUT_DIR}/pkg}"
 INCUS_INITD="${INCUS_INITD:-incus.initd}"
+
+# Load the target settings from the mounted workspace. In the workflow,
+# OUT_DIR is /work/output/<target>, corresponding to targets/<target>.env.
+REPO_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+TARGET_NAME="${TARGET_NAME:-$(basename -- "${OUT_DIR}")}"
+TARGET_ENV="${TARGET_ENV:-${REPO_DIR}/targets/${TARGET_NAME}.env}"
+
+if [ ! -f "${TARGET_ENV}" ]; then
+    echo "Target environment file not found: ${TARGET_ENV}" >&2
+    exit 1
+fi
+
+. "${TARGET_ENV}"
+
+INCUS_VERSION="${INCUS_VERSION:?INCUS_VERSION not set}"
+INCUS_SIGN_KEY="${INCUS_SIGN_KEY:?INCUS_SIGN_KEY not set}"
+APK_ARCH="${APK_ARCH:?APK_ARCH not set in ${TARGET_ENV}}"
+TARGET_DESCRIPTION="${TARGET_DESCRIPTION:?TARGET_DESCRIPTION not set in ${TARGET_ENV}}"
+APK_KEY_NAME="${APK_KEY_NAME:?APK_KEY_NAME not set in ${TARGET_ENV}}"
 
 VER="${INCUS_VERSION}-r0"
 
