@@ -4,90 +4,86 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      incus_version:
-        description: 'Incus version'
-        required: true
-        default: '7.0.1'
-
-env:
-  INCUS_VERSION: ${{ github.event.inputs.incus_version || '7.0.1' }}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    # Native runner, not an Alpine container job - see README.
+  targets:
     runs-on: ubuntu-24.04-arm
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      version: ${{ steps.set-matrix.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: set-matrix
+        name: Discover targets and validate version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test -f "versions/${version}.env"
+
+          targets="$(find targets -maxdepth 1 -type f -name '*.env' \
+            -printf '%f\n' | sed 's/\.env$//' | sort | jq -Rsc 'split("\n") | map(select(length > 0) | {target: .})')"
+
+          test "${targets}" != "[]"
+          echo "matrix={\"include\":$targets}" >> "${GITHUB_OUTPUT}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: targets
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.targets.outputs.matrix) }}
 
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - name: Build binaries
-      run: |
-        docker build --build-arg INCUS_VERSION="$INCUS_VERSION" -t incus-builder .
-        mkdir -p output
-        docker run --rm -v "$PWD/output:/mnt" incus-builder \
-          sh -c "cp -a /output/. /mnt/"
-        # docker run copies files out owned by root; later steps run as the
-        # non-root runner user and need write access under output/.
-        sudo chown -R "$(id -u):$(id -g)" output
+      - name: Build binaries
+        run: ./build.sh "${{ needs.targets.outputs.version }}" "${{ matrix.target }}"
 
-    - name: Verify static linking
-      run: OUT_DIR=output ./scripts/verify-static.sh
+      - name: Build APK packages
+        env:
+          INCUS_SIGN_KEY: ${{ secrets.INCUS_SIGN_KEY }}
+        shell: bash
+        run: |
+          version="${{ needs.targets.outputs.version }}"
+          target="${{ matrix.target }}"
 
-    - name: Build APK packages
-      run: |
-        docker run --rm \
-          -v "$PWD:/work" \
-          -e INCUS_VERSION="$INCUS_VERSION" \
-          -e INCUS_SIGN_KEY="${{ secrets.INCUS_SIGN_KEY }}" \
-          -e OUT_DIR=/work/output \
-          -e INCUS_INITD=/work/incus.initd \
-          -w /work \
-          alpine:3.24 sh -c 'apk add --no-cache openssl && sh scripts/build-apk-packages.sh'
+          source "versions/$version.env"
+          source "targets/$target.env"
 
-    - name: Bundle raw binaries for release
-      run: |
-        mkdir -p output/release
-        tar -C output --zstd -cf "output/release/incus-${INCUS_VERSION}-aarch64.tar.zst" \
-          incusd incus setfattr unsquashfs xz
+          docker run --rm \
+            -v "$PWD:/work" \
+            -e INCUS_VERSION="$version" \
+            -e INCUS_SIGN_KEY \
+            -e APK_ARCH \
+            -e TARGET_DESCRIPTION \
+            -e APK_KEY_NAME \
+            -e OUT_DIR="/work/output/$target" \
+            -e INCUS_INITD=/work/incus.initd \
+            -w /work \
+            "alpine:$ALPINE_VERSION" \
+            sh -c 'apk add --no-cache openssl && sh scripts/build-apk-packages.sh'
 
-    - name: Upload release assets
-      uses: softprops/action-gh-release@v2
-      with:
-        files: output/release/*
+      - name: Bundle raw binaries
+        shell: bash
+        run: |
+          version="${{ needs.targets.outputs.version }}"
+          target="${{ matrix.target }}"
+          source "versions/$version.env"
+          source "targets/$target.env"
 
-    - name: Publish apk repository to GitHub Pages
-      run: |
-        mkdir -p output/pages/aarch64_cortex-a53
-        cp output/pkg/packages.adb output/pkg/*.apk output/pages/aarch64_cortex-a53/
-        cp output/pkg/incus-openwrt-filogic.pem output/pages/incus-openwrt-filogic.pem
-        cp pages/style.css output/pages/style.css
+          mkdir -p "output/$target/release"
+          tar -C "output/$target" --zstd \
+            -cf "output/$target/release/incus-$version-$target-$GOARCH.tar.zst" \
+            incusd incus setfattr unsquashfs xz
 
-        files=""
-        for f in output/pages/*; do
-          name="$(basename "$f")"
-          [ "$name" = "index.html" ] && continue
-          [ "$name" = "style.css" ] && continue
-          files="$files<li><a href=\"$name\">$name</a></li>"
-        done
-        awk -v files="$files" '{gsub(/<!--FILES-->/, files)}1' pages/index.html > output/pages/index.html
-
-        files=""
-        for f in output/pages/aarch64_cortex-a53/*; do
-          name="$(basename "$f")"
-          [ "$name" = "index.html" ] && continue
-          size="$(du -h --apparent-size "$f" | cut -f1)"
-          files="$files<li><a href=\"$name\">$name</a><span>$size</span></li>"
-        done
-        awk -v files="$files" '{gsub(/<!--FILES-->/, files)}1' pages/aarch64-index.html > output/pages/aarch64_cortex-a53/index.html
-
-    - name: Deploy to GitHub Pages
-      uses: peaceiris/actions-gh-pages@v4
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        publish_dir: output/pages
-        publish_branch: gh-pages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.target }}
+          path: output/${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 30

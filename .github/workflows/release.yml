@@ -1,0 +1,36 @@
+name: Release Incus for OpenWrt
+
+on:
+  workflow_run:
+    workflows:
+      - Build Incus for OpenWrt
+    types:
+      - completed
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: build-*
+          path: artifacts
+          merge-multiple: false
+
+      - name: Collect release archives
+        run: |
+          mkdir -p release
+          find artifacts -type f -name '*.tar.zst' -exec cp '{}' release/ \;
+          test -n "$(find release -type f -name '*.tar.zst' -print -quit)"
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.workflow_run.head_branch }}
+          files: release/*

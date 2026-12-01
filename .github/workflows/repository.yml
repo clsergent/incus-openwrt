@@ -1,0 +1,39 @@
+name: Publish Incus APK repository
+
+on:
+  workflow_run:
+    workflows:
+      - Build Incus for OpenWrt
+    types:
+      - completed
+
+permissions:
+  contents: write
+
+jobs:
+  repository:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: build-*
+          path: artifacts
+          merge-multiple: false
+
+      - name: Assemble Pages repository
+        run: bash scripts/build-pages.sh artifacts site
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: site
+          publish_branch: gh-pages
