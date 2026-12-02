@@ -29,6 +29,8 @@ jobs:
           merge-multiple: false
 
       - name: Assemble Pages repository
+        env:
+          APK_KEY_NAME: ${{ vars.APK_KEY_NAME }}
         run: bash scripts/build-pages.sh artifacts site
 
       - name: Deploy to GitHub Pages

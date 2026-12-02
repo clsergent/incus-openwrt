@@ -47,6 +47,7 @@ jobs:
       - name: Build APK packages
         env:
           INCUS_SIGN_KEY: ${{ secrets.INCUS_SIGN_KEY }}
+          APK_KEY_NAME: ${{ vars.APK_KEY_NAME }}
         shell: bash
         run: |
           version="${{ needs.targets.outputs.version }}"
